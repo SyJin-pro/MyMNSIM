@@ -24,10 +24,10 @@ from MNSIM.Energy_Model.Model_energy import Model_energy
 
 def main():
     home_path = os.getcwd()
-    # print(home_path)
+    #print(home_path)
     SimConfig_path = os.path.join(home_path, "SimConfig.ini")
     weights_file_path = os.path.join(home_path, "cifar10_vgg8_params.pth")
-    # print(SimConfig_path)
+    print(SimConfig_path)
     parser = argparse.ArgumentParser(description='MNSIM example')
     parser.add_argument("-AutoDelete", "--file_auto_delete", default=True,
         help="Whether delete the unnecessary files automatically")
@@ -68,7 +68,7 @@ def main():
         print("Quantization range: fixed range (depends on the maximum value)")
     else:
         print("Quantization range: dynamic range (depends on the data distribution)")
-   
+   #将神经网络结构和硬件配置进行映射，为后续的硬件建模和仿真做准备
     mapping_start_time = time.time()
     
     #cifar10/cifar100/Imagenet

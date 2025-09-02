@@ -32,14 +32,15 @@ class TrainTestInterface(object):
         self.xbar_row = xbar_size[0]
         self.xbar_column = xbar_size[1]
         self.hardware_config['xbar_size'] = xbar_size[0]
-        self.hardware_config['type'] = int(xbar_config.get('Process element level', 'PIM_Type'))
+        self.hardware_config['type'] = int(xbar_config.get('Process element level', 'PIM_Type'))#计算类型，模拟、数字
         self.hardware_config['xbar_polarity'] = int(xbar_config.get('Process element level', 'Xbar_Polarity'))
         self.hardware_config['DAC_num'] = int(xbar_config.get('Process element level', 'DAC_Num'))
         # device bit
-        self.device_bit = int(xbar_config.get('Device level', 'Device_Level'))
+        self.device_bit = int(xbar_config.get('Device level', 'Device_Level'))#单个存储单元的电阻状态数
         self.hardware_config['weight_bit'] = math.floor(math.log2(self.device_bit))
             # weight_bit means the weight bitwidth stored in one memory device
         # input bit and ADC bit
+        # 只有ADC_choice=-1的时候，才用到自定义的精度DAC_Precision，否则默认精度
         ADC_choice = int(xbar_config.get('Interface level', 'ADC_Choice'))
         DAC_choice = int(xbar_config.get('Interface level', 'DAC_Choice'))
         temp_DAC_bit = int(xbar_config.get('Interface level', 'DAC_Precision'))
@@ -97,6 +98,7 @@ class TrainTestInterface(object):
             self.hardware_config['input_bit'] = extra_define['dac_res']
             self.hardware_config['ADC_quantize_bit'] = extra_define['adc_res']
             self.hardware_config['xbar_size'] = extra_define['xbar_size']
+        #可以自定义dac,adc精度，xbar_size大小
         self.net = import_module('MNSIM.Interface.network').get_net(self.hardware_config, cate = self.network_module, num_classes = num_classes)
         if weights_file is not None:
             print(f'load weights from {weights_file}')
@@ -151,69 +153,182 @@ class TrainTestInterface(object):
                 test_correct += (predicted == labels).sum().item()
                 
         return test_correct / test_total
+    # def get_structure(self):
+    #     net_bit_weights = self.net.get_weights()
+    #     net_structure_info = self.net.get_structure()
+    #     print(net_structure_info)
+    #     assert len(net_bit_weights) == len(net_structure_info)
+    #     # set relative index to absolute index
+    #     #   e.g., conv-relu-bn, these conv, relu, and bn layers have the same relative index
+    #     absolute_index = [None] * len(net_structure_info)
+    #     absolute_count = 0
+    #     for i in range(len(net_structure_info)):
+    #         if not (len(net_structure_info[i]['Outputindex']) == 1 and net_structure_info[i]['Outputindex'][0] == 1):
+    #             # TODO: current version: each layer contains only one output index
+    #             raise Exception('duplicate output')
+    #         #if net_structure_info[i]['type'] in ['conv', 'pooling', 'element_sum', 'concat','fc']:
+    #         #linqiushi modified
+    #         if net_structure_info[i]['type'] in ['conv', 'pooling', 'element_sum', 'concat','fc','element_multiply']:
+    #         #linqiushi above
+    #             absolute_index[i] = absolute_count
+    #             absolute_count = absolute_count + 1
+    #         else:
+    #             if not len(net_structure_info[i]['Inputindex']) == 1:
+    #                 raise Exception('duplicate input index for bn, view, and relu layers')
+    #             absolute_index[i] = absolute_index[i + net_structure_info[i]['Inputindex'][0]]
+    #     graph = list()
+    #     for i in range(len(net_structure_info)):
+    #         #if net_structure_info[i]['type'] in ['conv', 'pooling', 'element_sum', 'concat', 'fc']:
+    #         #linqiushi modified
+    #         if net_structure_info[i]['type'] in ['conv', 'pooling', 'element_sum', 'concat', 'fc','element_multiply']:
+    #         #linqiushi above
+    #             # layer num, layer type: need to be computed on PIM, e.g., conv, fc, pooling, element_sum
+    #             layer_num = absolute_index[i]
+    #             layer_type = net_structure_info[i]['type']
+    #             # get the layer's input index
+    #             layer_input = list(map(lambda x: (absolute_index[i + x] if i + x != -1 else -1), net_structure_info[i]['Inputindex']))
+    #             # get the layer's output index
+    #             layer_output = list()
+    #             for tmp_i in range(len(net_structure_info)):
+    #                 #if net_structure_info[tmp_i]['type'] in ['conv', 'pooling', 'element_sum','concat', 'fc']:
+    #                 #linqiushi modified
+    #                 if net_structure_info[tmp_i]['type'] in ['conv', 'pooling', 'element_sum','concat', 'fc','element_multiply']:
+    #                 #linqiushi above
+    #                     tmp_layer_num = absolute_index[tmp_i]
+    #                     tmp_layer_input = list(map(lambda x: (absolute_index[tmp_i + x] if tmp_i + x != -1 else -1), net_structure_info[tmp_i]['Inputindex']))
+    #                     if layer_num in tmp_layer_input:
+    #                         layer_output.append(tmp_layer_num)
+    #             graph.append((layer_num, layer_type, layer_input, layer_output))
+    #     # add to net array
+    #     net_array = []
+    #     for layer_num, (layer_bit_weights, layer_structure_info) in enumerate(zip(net_bit_weights, net_structure_info)):
+    #         # change layer structure info
+    #         layer_structure_info = copy.deepcopy(layer_structure_info)
+    #         layer_count = absolute_index[layer_num]
+    #         layer_structure_info['Layerindex'] = graph[layer_count][0]
+    #         layer_structure_info['Inputindex'] = list(map(lambda x: x - graph[layer_count][0], graph[layer_count][2]))
+    #         layer_structure_info['Outputindex'] = list(map(lambda x: x - graph[layer_count][0], graph[layer_count][3]))
+    #         # add for element_sum and pooling
+    #         if layer_bit_weights == None:
+    #             #if layer_structure_info['type'] in ['element_sum', 'pooling']:
+    #             #linqiushi modified
+    #             if layer_structure_info['type'] in ['element_sum', 'pooling','element_multiply']:
+    #             #linqiushi above
+    #                 net_array.append([(layer_structure_info, None)])
+    #             continue
+    #         assert len(layer_bit_weights.keys()) == layer_structure_info['row_split_num'] * layer_structure_info['weight_bit_split_part'] * self.hardware_config['xbar_polarity']
+    #         # split
+    #         if self.hardware_config['xbar_polarity'] == 2:
+    #             for i in range(layer_structure_info['row_split_num']):
+    #                 for j in range(layer_structure_info['weight_bit_split_part']):
+    #                     layer_bit_weights[f'split{i}_weight{j}_positive'] = mysplit(layer_bit_weights[f'split{i}_weight{j}_positive'], self.xbar_column)
+    #                     layer_bit_weights[f'split{i}_weight{j}_negative'] = mysplit(layer_bit_weights[f'split{i}_weight{j}_negative'], self.xbar_column)
+    #         else:
+    #             for i in range(layer_structure_info['row_split_num']):
+    #                 for j in range(layer_structure_info['weight_bit_split_part']):
+    #                     layer_bit_weights[f'split{i}_weight{j}'] = mysplit(layer_bit_weights[f'split{i}_weight{j}'], self.xbar_column)
+
+    #         # store weights for the PE array
+    #         xbar_array = []
+    #         for i in range(layer_structure_info['row_split_num']):
+    #             if self.hardware_config['xbar_polarity'] == 2:
+    #                 L = len(layer_bit_weights[f'split{i}_weight{0}_positive'])
+    #                 for j in range(L):
+    #                     pe_array = []
+    #                     for s in range(layer_structure_info['weight_bit_split_part']):
+    #                         pe_array.append([layer_bit_weights[f'split{i}_weight{s}_positive'][j].astype(np.uint8), layer_bit_weights[f'split{i}_weight{s}_negative'][j].astype(np.uint8)])
+    #                     xbar_array.append(pe_array)
+    #             else:
+    #                 L = len(layer_bit_weights[f'split{i}_weight{0}'])
+    #                 for j in range(L):
+    #                     pe_array = []
+    #                     for s in range(layer_structure_info['weight_bit_split_part']):
+    #                         pe_array.append(layer_bit_weights[f'split{i}_weight{s}'][j].astype(np.int8))
+    #                     xbar_array.append(pe_array)
+                
+    #         # store in xbar_array
+    #         total_array = []
+    #         L = math.ceil(len(xbar_array) / (self.tile_row * self.tile_column))
+    #         for i in range(L):
+    #             tile_array = []
+    #             for h in range(self.tile_row):
+    #                 for w in range(self.tile_column):
+    #                     serial_number = i * self.tile_row * self.tile_column + h * self.tile_column + w
+    #                     if serial_number < len(xbar_array):
+    #                         tile_array.append(xbar_array[serial_number])
+    #             total_array.append((layer_structure_info, tile_array))
+    #         net_array.append(total_array)
+    #     # test index
+    #     # graph = map(lambda x: x[0][0],net_array)
+    #     # graph = list(map(lambda x: f'l: {x["Layerindex"]}, t: {x["type"]}, i: {x["Inputindex"]}, o: {x["Outputindex"]}', graph))
+    #     # graph = '\n'.join(graph)
+    #     return net_array
+
     def get_structure(self):
         net_bit_weights = self.net.get_weights()
         net_structure_info = self.net.get_structure()
-        # print(net_structure_info)
+        print(net_structure_info)
         assert len(net_bit_weights) == len(net_structure_info)
         # set relative index to absolute index
-        #   e.g., conv-relu-bn, these conv, relu, and bn layers have the same relative index
         absolute_index = [None] * len(net_structure_info)
         absolute_count = 0
+        pim_types = ['conv', 'pooling', 'element_sum', 'concat', 'fc', 'element_multiply']
         for i in range(len(net_structure_info)):
             if not (len(net_structure_info[i]['Outputindex']) == 1 and net_structure_info[i]['Outputindex'][0] == 1):
-                # TODO: current version: each layer contains only one output index
                 raise Exception('duplicate output')
-            #if net_structure_info[i]['type'] in ['conv', 'pooling', 'element_sum', 'concat','fc']:
-            #linqiushi modified
-            if net_structure_info[i]['type'] in ['conv', 'pooling', 'element_sum', 'concat','fc','element_multiply']:
-            #linqiushi above
+            if net_structure_info[i]['type'] in pim_types:
                 absolute_index[i] = absolute_count
-                absolute_count = absolute_count + 1
+                absolute_count += 1
             else:
                 if not len(net_structure_info[i]['Inputindex']) == 1:
                     raise Exception('duplicate input index for bn, view, and relu layers')
-                absolute_index[i] = absolute_index[i + net_structure_info[i]['Inputindex'][0]]
-        graph = list()
+                # 修正：如果是第一个层且Inputindex为[-1]，直接赋值为-1，避免负索引None
+                if net_structure_info[i]['Inputindex'][0] == -1 and i == 0:
+                    absolute_index[i] = -1
+                else:
+                    absolute_index[i] = absolute_index[i + net_structure_info[i]['Inputindex'][0]]
+
+        # 构建graph，只包含PIM相关层
+        graph = []
         for i in range(len(net_structure_info)):
-            #if net_structure_info[i]['type'] in ['conv', 'pooling', 'element_sum', 'concat', 'fc']:
-            #linqiushi modified
-            if net_structure_info[i]['type'] in ['conv', 'pooling', 'element_sum', 'concat', 'fc','element_multiply']:
-            #linqiushi above
-                # layer num, layer type: need to be computed on PIM, e.g., conv, fc, pooling, element_sum
+            if net_structure_info[i]['type'] in pim_types:
                 layer_num = absolute_index[i]
                 layer_type = net_structure_info[i]['type']
-                # get the layer's input index
                 layer_input = list(map(lambda x: (absolute_index[i + x] if i + x != -1 else -1), net_structure_info[i]['Inputindex']))
-                # get the layer's output index
-                layer_output = list()
+                layer_output = []
                 for tmp_i in range(len(net_structure_info)):
-                    #if net_structure_info[tmp_i]['type'] in ['conv', 'pooling', 'element_sum','concat', 'fc']:
-                    #linqiushi modified
-                    if net_structure_info[tmp_i]['type'] in ['conv', 'pooling', 'element_sum','concat', 'fc','element_multiply']:
-                    #linqiushi above
+                    if net_structure_info[tmp_i]['type'] in pim_types:
                         tmp_layer_num = absolute_index[tmp_i]
                         tmp_layer_input = list(map(lambda x: (absolute_index[tmp_i + x] if tmp_i + x != -1 else -1), net_structure_info[tmp_i]['Inputindex']))
                         if layer_num in tmp_layer_input:
                             layer_output.append(tmp_layer_num)
                 graph.append((layer_num, layer_type, layer_input, layer_output))
-        # add to net array
+
+        # 构建net_array
         net_array = []
         for layer_num, (layer_bit_weights, layer_structure_info) in enumerate(zip(net_bit_weights, net_structure_info)):
-            # change layer structure info
             layer_structure_info = copy.deepcopy(layer_structure_info)
             layer_count = absolute_index[layer_num]
-            layer_structure_info['Layerindex'] = graph[layer_count][0]
-            layer_structure_info['Inputindex'] = list(map(lambda x: x - graph[layer_count][0], graph[layer_count][2]))
-            layer_structure_info['Outputindex'] = list(map(lambda x: x - graph[layer_count][0], graph[layer_count][3]))
+            # 只对PIM层做graph赋值
+            if layer_structure_info['type'] in pim_types:
+                layer_structure_info['Layerindex'] = graph[layer_count][0]
+                layer_structure_info['Inputindex'] = list(map(lambda x: x - graph[layer_count][0], graph[layer_count][2]))
+                layer_structure_info['Outputindex'] = list(map(lambda x: x - graph[layer_count][0], graph[layer_count][3]))
+                # 补充：为fc层添加Inputsize字段
+                if layer_structure_info['type'] == 'fc' and 'Inputsize' not in layer_structure_info:
+                    layer_structure_info['Inputsize'] = [layer_structure_info['Infeature']]            
+            else:
+                # 非PIM层赋默认值，防止后续用到时报错
+                layer_structure_info['Layerindex'] = -1
+                layer_structure_info['Inputindex'] = [-1]
+                layer_structure_info['Outputindex'] = [1]
+
             # add for element_sum and pooling
-            if layer_bit_weights == None:
-                #if layer_structure_info['type'] in ['element_sum', 'pooling']:
-                #linqiushi modified
-                if layer_structure_info['type'] in ['element_sum', 'pooling','element_multiply']:
-                #linqiushi above
+            if layer_bit_weights is None:
+                if layer_structure_info['type'] in ['element_sum', 'pooling', 'element_multiply']:
                     net_array.append([(layer_structure_info, None)])
                 continue
+
             assert len(layer_bit_weights.keys()) == layer_structure_info['row_split_num'] * layer_structure_info['weight_bit_split_part'] * self.hardware_config['xbar_polarity']
             # split
             if self.hardware_config['xbar_polarity'] == 2:
@@ -243,7 +358,7 @@ class TrainTestInterface(object):
                         for s in range(layer_structure_info['weight_bit_split_part']):
                             pe_array.append(layer_bit_weights[f'split{i}_weight{s}'][j].astype(np.int8))
                         xbar_array.append(pe_array)
-                
+
             # store in xbar_array
             total_array = []
             L = math.ceil(len(xbar_array) / (self.tile_row * self.tile_column))
@@ -256,10 +371,6 @@ class TrainTestInterface(object):
                             tile_array.append(xbar_array[serial_number])
                 total_array.append((layer_structure_info, tile_array))
             net_array.append(total_array)
-        # test index
-        # graph = map(lambda x: x[0][0],net_array)
-        # graph = list(map(lambda x: f'l: {x["Layerindex"]}, t: {x["type"]}, i: {x["Inputindex"]}, o: {x["Outputindex"]}', graph))
-        # graph = '\n'.join(graph)
         return net_array
 
 def mysplit(array, length):

@@ -15,7 +15,7 @@ WEIGHT_DECAY = 0.0001
 GAMMA = 0.06
 lr = 0.01
 MILESTONES = [30, 60]
-EPOCHS = 60
+EPOCHS = 5
 
 TRAIN_PARAMETER = '''\
 # TRAIN_PARAMETER
@@ -37,10 +37,18 @@ def train_net(net, train_loader, test_loader, device, prefix):
     global tensorboard_writer
     tensorboard_writer = SummaryWriter(log_dir = os.path.join(os.path.dirname(__file__), f'runs/{prefix}'))
     # set net on gpu
-    device_ids=[0,1,2,3,4,5,6]
-    net=torch.nn.DataParallel(net,device_ids=device_ids)
-    net.to(device)
-    
+    # device_ids=[0,1,2,3,4,5,6]
+    # net=torch.nn.DataParallel(net,device_ids=device_ids)
+    # net.to(device)
+    if torch.cuda.is_available():
+        if torch.cuda.device_count() > 1:
+            device_ids = list(range(torch.cuda.device_count()))
+            net = torch.nn.DataParallel(net, device_ids=device_ids)
+        net.to(device)
+    else:
+        net.to(device)
+
+
     # loss and optimizer
     criterion = nn.CrossEntropyLoss()
     # scale's lr and weight_decay set to 0
@@ -55,7 +63,7 @@ def train_net(net, train_loader, test_loader, device, prefix):
     for epoch in range(EPOCHS):
         # train
         net.train()
-        scheduler.step()
+        #scheduler.step()
        
         for i, (images, labels) in enumerate(train_loader):
             net.zero_grad()
@@ -77,7 +85,7 @@ def train_net(net, train_loader, test_loader, device, prefix):
         torch.save(net.state_dict(), os.path.join(os.path.dirname(__file__), f'zoo/{prefix}_99qbitpim_params.pth'))
        
         torch.cuda.empty_cache()
-   
+        scheduler.step()
         
 def eval_net(net, test_loader, epoch, device):
     # set net on gpu

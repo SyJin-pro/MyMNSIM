@@ -80,7 +80,7 @@ class QuantizeLayer(nn.Module):
         # split weights
         if self.layer_config['type'] == 'conv':
             assert 'in_channels' in self.layer_config.keys()
-            channel_N = (self.hardware_config['xbar_size'] // (self.layer_config['kernel_size'] ** 2))
+            channel_N = (self.hardware_config['xbar_size'] // (self.layer_config['kernel_size'] ** 2)) # 这里xbar_size是xbar的行数
                 # number of channels stored in one xbar
             complete_bar_num = self.layer_config['in_channels'] // channel_N
             residual_col_num = self.layer_config['in_channels'] % channel_N

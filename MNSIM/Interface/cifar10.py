@@ -14,8 +14,9 @@ TEST_NUM_WORKERS = 0
 
 def get_dataloader():
     train_dataset = torchvision.datasets.CIFAR10(
-        root = os.path.join(os.path.dirname(__file__), "cifar10"),
-        download = True,
+        #root = os.path.join(os.path.dirname(__file__), "cifar10"),
+        root = '/home/jinshengyu/MNSIM-2.0/datasets',
+        download = False,
         train = True,
         transform = Transforms.Compose([
             Transforms.Pad(padding = 4),
@@ -33,8 +34,9 @@ def get_dataloader():
         drop_last = True,
     )
     test_dataset = torchvision.datasets.CIFAR10(
-        root = os.path.join(os.path.dirname(__file__), "cifar10"),
-        download = True,
+        #root = os.path.join(os.path.dirname(__file__), "cifar10"),
+        root = '/home/jinshengyu/MNSIM-2.0/datasets',
+        download = False,
         train = False,
         transform = Transforms.Compose([
             Transforms.ToTensor(),

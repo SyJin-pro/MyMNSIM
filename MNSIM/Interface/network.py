@@ -181,6 +181,7 @@ class NetworkGraph(nn.Module):
         for layer in self.layer_list:
             net_info.append(layer.layer_info)
         return net_info
+    
     def load_change_weights(self, state_dict):
         # input is a state dict, weights
         # concat all layer_list weights, keys_map's format:
@@ -188,6 +189,15 @@ class NetworkGraph(nn.Module):
         # layer_list.x (split weight)
         #   |- layer_list.x.layer_list.0.weight
         #   |- layer_list.x.layer_list.1.weight
+
+        if any(k.startswith('module.') for k in state_dict.keys()):
+            from collections import OrderedDict
+            new_state_dict = OrderedDict()
+            for k, v in state_dict.items():
+                name = k.replace('module.', '')
+                new_state_dict[name] = v
+            state_dict = new_state_dict
+            
         keys_map = collections.OrderedDict()
         for key in state_dict.keys():
             tmp_key = re.sub('\.[a-z]{0,3}layer_list\.\d+\.weight$', '', key)
@@ -207,6 +217,9 @@ class NetworkGraph(nn.Module):
                 # get layer info
                 layer_config = None
                 hardware_config = None
+
+                print('all layer_list names:', [f'layer_list.{i}' for i in range(len(self.layer_list))])
+                print('tmp_key:', tmp_key)
                 # retrieve the hardware config and 
                 for i in range(len(self.layer_list)):
                     #prefix 'module' comes from  the dataparallel
@@ -234,6 +247,8 @@ class NetworkGraph(nn.Module):
         # load weights
        
         self.load_state_dict(tmp_state_dict)
+
+    
     #TODO:fix the loading of weights in different type
     # def load_change_weights_different(self, state_dict,standart_dict):
     #     #standart_dict:trained from MNSIM
@@ -334,6 +349,8 @@ class NetworkGraph(nn.Module):
     #     # load weights
     #     self.load_state_dict(tmp_state_dict,strict=True)
 
+import json
+import os
 
 def get_net(hardware_config = None, cate = 'lenet', num_classes = 10):
     # define the NN structure
@@ -349,7 +366,7 @@ def get_net(hardware_config = None, cate = 'lenet', num_classes = 10):
     # add new NN models here (conv/fc is followed by one bn layer automatically):
     #assert cate in ['lenet', 'vgg16', 'vgg8', 'alexnet', 'resnet18']
    
-    assert cate in ['lenet', 'vgg16', 'vgg8', 'alexnet', 'resnet18','EfficientNet']
+    assert cate in ['lenet', 'vgg16', 'vgg8', 'alexnet', 'resnet18', 'EfficientNet', 'gibbon_custom_net', 'fc3']
 
     if cate.startswith('lenet'):
         layer_config_list.append({'type': 'conv', 'in_channels': 3, 'out_channels': 6, 'kernel_size': 5})
@@ -789,16 +806,114 @@ def get_net(hardware_config = None, cate = 'lenet', num_classes = 10):
         layer_config_list.append({'type': 'dropout'})
         layer_config_list.append({'type': 'fc', 'in_features': 1280, 'out_features': num_classes})
     
+    elif cate.startswith ('fc3'):
+        # 三层全连接网络，输入为CIFAR10的32x32x3
+        layer_config_list.append({'type': 'view'})  # 展平
+        layer_config_list.append({'type': 'fc', 'in_features': 3072, 'out_features': 512})
+        layer_config_list.append({'type': 'relu'})
+        layer_config_list.append({'type': 'fc', 'in_features': 512, 'out_features': 256})
+        layer_config_list.append({'type': 'relu'})
+        layer_config_list.append({'type': 'fc', 'in_features': 256, 'out_features': num_classes})
+
+    # -------------------------------------------------------------------------
+    # GIBBON 框架的自定义网络构建逻辑 (新增部分)
+    # -------------------------------------------------------------------------
+    elif cate == 'gibbon_custom_net':
+        json_path = os.path.expanduser('~/GIbbon/config_file/candidate_for_mnsim.json')
+        try:
+            with open(json_path, 'r') as f:
+                candidate_config = json.load(f)
+        except FileNotFoundError:
+            raise FileNotFoundError(f"错误: MNSIM 无法找到候选配置文件: {json_path}")
+
+        # === 在构建网络结构的同时，直接构建量化配置列表 ===
+        
+        current_channels = 3
+        current_feature_map_size = 32
+
+        # 1. Head Layer
+        head_out_channels = 32
+        layer_config_list.append({'type': 'conv', 'in_channels': 3, 'out_channels': head_out_channels, 'kernel_size': 3, 'padding': 1, 'stride': 1})
+        # 假设 Head 层使用第一个 block 的量化参数
+        head_quant_cfg = candidate_config["NN_CONFIG"][0]['blocks'][0]['quant_config']
+        quantize_config_list.append({'weight_bit': head_quant_cfg['weight_bitwidth'], 'activation_bit': head_quant_cfg['activation_bitwidth']})
+        
+        layer_config_list.append({'type': 'relu'})
+        quantize_config_list.append({}) # 非计算层使用占位符
+        current_channels = head_out_channels
+
+        # 2. Body Layers from candidate_config
+        nn_config = candidate_config["NN_CONFIG"]
+        for i, stage_cfg in enumerate(nn_config):
+            for j, block_cfg in enumerate(stage_cfg["blocks"]):
+                op_cfg = block_cfg["op_config"]
+                quant_cfg = block_cfg["quant_config"]
+                stride = 2 if i > 0 and j == 0 else 1
+                
+                # Block 内的第一个卷积层
+                layer_config_list.append({'type': 'conv', 'in_channels': current_channels, 'out_channels': op_cfg['output_channels'], 'kernel_size': op_cfg['kernel_size'], 'stride': stride, 'padding': (op_cfg['kernel_size'] - 1) // 2})
+                quantize_config_list.append({'weight_bit': quant_cfg['weight_bitwidth'], 'activation_bit': quant_cfg['activation_bitwidth']})
+                layer_config_list.append({'type': 'relu'})
+                quantize_config_list.append({})
+                current_channels = op_cfg['output_channels']
+                current_feature_map_size //= stride
+                
+                # Block 内的第二个卷积层
+                layer_config_list.append({'type': 'conv', 'in_channels': current_channels, 'out_channels': op_cfg['output_channels'], 'kernel_size': op_cfg['kernel_size'], 'stride': 1, 'padding': (op_cfg['kernel_size'] - 1) // 2})
+                quantize_config_list.append({'weight_bit': quant_cfg['weight_bitwidth'], 'activation_bit': quant_cfg['activation_bitwidth']})
+                layer_config_list.append({'type': 'relu'})
+                quantize_config_list.append({})
+
+        # 3. Tail Layers
+        layer_config_list.append({'type': 'view'})
+        quantize_config_list.append({})
+        
+        in_features = current_channels * current_feature_map_size * current_feature_map_size
+        layer_config_list.append({'type': 'fc', 'in_features': in_features, 'out_features': num_classes})
+        # FC 层通常使用较高的默认精度
+        quantize_config_list.append({'weight_bit': 9, 'activation_bit': 9})
+
+        # === 生成默认的 input_index_list ===
+        for _ in range(len(layer_config_list)):
+            input_index_list.append([-1])
+
+        input_params = {'activation_scale': 1. / 255., 'activation_bit': 9, 'input_shape': (1, 3, 32, 32)}
+        
+        # === 自动添加 BN 层 (逻辑与原始文件末尾部分相同) ===
+        # L = len(layer_config_list)
+        # for i in range(L - 1, -1, -1):
+        #     if layer_config_list[i]['type'] == 'conv':
+        #         bn_config = {'type': 'bn', 'features': layer_config_list[i]['out_channels']}
+        #         layer_config_list.insert(i + 1, bn_config)
+        #         quantize_config_list.insert(i + 1, {})
+        #         input_index_list.insert(i + 1, [-1])
+        #         for j in range(i + 2, len(layer_config_list)):
+        #             for k in range(len(input_index_list[j])):
+        #                 if j + input_index_list[j][k] < i + 1:
+        #                     input_index_list[j][k] -= 1
+        
+        # === 直接返回，绕过函数末尾的默认逻辑 ===
+        net = NetworkGraph(hardware_config, layer_config_list, quantize_config_list, input_index_list, input_params)
+        return net
+    # --- GIBBON 自定义逻辑结束 ---
+
     else:
         assert 0, f'not support {cate}'
-    
+
+    # --- 函数的原始内容结尾 ---
+    # (这部分代码现在只对默认网络生效)    
     for i in range(len(layer_config_list)):
+        # 给每一层都分配一个默认的量化配置：权重量化 9bit，激活量化 9bit，point_shift 是定点小数点位置（-2）
         quantize_config_list.append({'weight_bit': 9, 'activation_bit':9, 'point_shift': -2})
+        # 生成输入索引列表 input_index_list
+        # 如果当前层有 input_index 字段（比如残差、分支结构），就用它指定的输入来源。
+        # 否则默认 [-1]，表示当前层的输入来自前一层的输出（即顺序连接）。
         if 'input_index' in layer_config_list[i]:
             input_index_list.append(layer_config_list[i]['input_index'])
         else:
             input_index_list.append([-1])
                 # by default: the inputs of the current layer come from the outputs of the previous layer
+    # 设置网络输入的缩放因子（通常用于归一化）、输入激活的 bit 数，以及输入张量的 shape（如 CIFAR10 的 1×3×32×32）。
     input_params = {'activation_scale': 1. / 255., 'activation_bit': 9, 'input_shape': (1, 3, 32, 32)}
         # change the input_shape according to datasets
     #add bn for every conv
@@ -809,12 +924,14 @@ def get_net(hardware_config = None, cate = 'lenet', num_classes = 10):
             layer_config_list.insert(i+1, {'type': 'bn', 'features': layer_config_list[i]['out_channels']})
             quantize_config_list.insert(i+1, {'weight_bit': 9, 'activation_bit': 9, 'point_shift': -2})
             # update the input_index_list after adding bn layer
-            input_index_list.insert(i+1, [-1])
-            for j in range(i + 2, len(layer_config_list), 1):
-                for relative_input_index in range(len(input_index_list[j])):
+            input_index_list.insert(i+1, [-1])# 加的BN层指向它前面那一层
+            for j in range(i + 2, len(layer_config_list), 1):# 对于后面的所有层
+                for relative_input_index in range(len(input_index_list[j])):# 每层的所有输入索引，有的层可能有多个输入
                     if j + input_index_list[j][relative_input_index] < i + 1:
-                        input_index_list[j][relative_input_index] -= 1
-   
+                        input_index_list[j][relative_input_index] -= 1 # 由于插入BN层后，这些层的索引都往后移了一位，所以需要把相对索引减1，让它们继续指向原来的层。
+    
+    # 这里的量化对于每一层是一样的，本来的网络是没有考虑残差连接的。
+    # 激活->激活量化->DAC, 权重->权重量化->存储器件精度，经过DAC的激活+存储器件精度的乘积累加数据->ADC
     # generate net
     
     net = NetworkGraph(hardware_config, layer_config_list, quantize_config_list, input_index_list, input_params)

@@ -15,10 +15,10 @@ class buffer(object):
         # buf_level: 1: PE input buffer, 2: tile output buffer, 3: DFU buffer
         buf_config = cp.ConfigParser()
         buf_config.read(SimConfig_path, encoding='UTF-8')
-        self.buf_choice = int(buf_config.get('Architecture level', 'Buffer_Choice'))
+        self.buf_choice = int(buf_config.get('Architecture level', 'Buffer_Choice'))#buffer类型
 
         # unit: nm
-        self.buf_Tech = int(buf_config.get('Architecture level', 'Buffer_Technology'))
+        self.buf_Tech = int(buf_config.get('Architecture level', 'Buffer_Technology'))#工艺节点
         if self.buf_Tech == 0:
             self.buf_Tech = 65
         # buffer size unit: KB
@@ -33,6 +33,8 @@ class buffer(object):
         self.buf_bitwidth = int(buf_config.get('Architecture level', 'Buffer_Bitwidth'))
         if self.buf_bitwidth == 0:
             self.buf_bitwidth = 256 # bit
+
+        #根据工艺、大小、bit宽度，确定查表索引 self.index，用于后续查找面积、功耗、延迟等参数。
         self.index = 0
         if self.buf_Tech >= 90:
             if self.buf_Size <= 2:

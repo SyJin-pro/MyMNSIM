@@ -42,8 +42,8 @@ class ProcessElement(crossbar, DAC, ADC):
 		self.group_num = int(PE_config.get('Process element level', 'Group_Num'))
 		if self.group_num == 0:
 			self.group_num = 1
-		self.num_occupied_group = 0
-		self.PE_xbar_num = self.group_num * self.PE_multiplex_xbar_num[0] * self.PE_multiplex_xbar_num[1]
+		self.num_occupied_group = 0#记录本次操作实际用到的 group 数量
+		self.PE_xbar_num = self.group_num * self.PE_multiplex_xbar_num[0] * self.PE_multiplex_xbar_num[1]#xbar总数
 		# self.polarity = PE_config.get('Algorithm Configuration', 'Weight_Polarity')
 		# if self.polarity == 2:
 		# 	assert self.PE_xbar_num[1]%2 == 0
